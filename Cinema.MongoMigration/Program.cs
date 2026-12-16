@@ -1,31 +1,52 @@
-﻿using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using MongoDB.Bson;
+using MongoDB.Driver;
 using Npgsql;
 
 var builder = Host.CreateApplicationBuilder(args);
+var config = builder.Configuration;
+config.AddUserSecrets<Program>();
 
-builder.Configuration.AddUserSecrets<Program>();
+builder.Services.AddSingleton(_ =>
+    NpgsqlDataSource.Create(config.GetConnectionString("Postgres")!));
 
-builder.Services.AddSingleton<NpgsqlDataSource>(_ =>
-    NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!));
+builder.Services.AddSingleton<IMongoClient>(_ =>
+{
+    var settings = MongoClientSettings.FromConnectionString(config.GetConnectionString("MongoDB")!);
+    settings.UseTls = true;
+    settings.ServerSelectionTimeout = TimeSpan.FromSeconds(5);
+    settings.SslSettings = new SslSettings { ServerCertificateValidationCallback = ValidateCertificate };
+    return new MongoClient(settings);
+});
 
-var batchSize = builder.Configuration
-    .GetValue<int>("Migration:BatchSize");
-
-Console.WriteLine($"Batch size: {batchSize}");
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<IMongoClient>().GetDatabase(config["MongoDB:DatabaseName"]!));
 
 using var host = builder.Build();
+var postgres = host.Services.GetRequiredService<NpgsqlDataSource>();
+var mongo = host.Services.GetRequiredService<IMongoDatabase>();
 
-var dataSource = host.Services
-    .GetRequiredService<NpgsqlDataSource>();
+Console.WriteLine($"Batch size: {config.GetValue<int>("Migration:BatchSize")}");
 
-await using var connection = await dataSource.OpenConnectionAsync();
+await using var command = postgres.CreateCommand("SELECT COUNT(*) FROM public.content");
+Console.WriteLine($"Content count: {await command.ExecuteScalarAsync()}");
 
-await using var command = new NpgsqlCommand(
-    "SELECT COUNT(*) FROM public.content",
-    connection);
+var ping = await mongo.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1));
+Console.WriteLine($"MongoDB ping: {ping}");
 
-var count = await command.ExecuteScalarAsync();
-
-Console.WriteLine($"Content count: {count}");
+bool ValidateCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+{
+    var hash = certificate?.GetCertHashString(HashAlgorithmName.SHA256);
+    if (hash is null || !hash.Equals(config["MongoDB:ServerCertificateSha256"], StringComparison.OrdinalIgnoreCase))
+        return false;
+        
+    return errors == SslPolicyErrors.None ||
+           (errors == SslPolicyErrors.RemoteCertificateChainErrors &&
+            chain?.ChainStatus.Length > 0 &&
+            chain.ChainStatus.All(s => s.Status == X509ChainStatusFlags.UntrustedRoot));
+}
