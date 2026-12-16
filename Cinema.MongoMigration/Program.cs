@@ -30,6 +30,16 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddTransient<IMigration,CountryMigration>();
 builder.Services.AddTransient<IMigration,LanguageMigration>();
 builder.Services.AddTransient<IMigration, AgeRatingMigration>();
+builder.Services.AddTransient<IMigration, DataSourceMigration>();
+builder.Services.AddTransient<IMigration, MetadataMigration>();
+builder.Services.AddTransient<IMigration, PersonMigration>();
+builder.Services.AddTransient<IMigration, SeasonMigration>();
+builder.Services.AddTransient<IMigration, UserMigration>();
+builder.Services.AddTransient<IMigration, FriendshipMigration>();
+
+builder.Services.AddTransient<IMigration, RatingMigration>();
+builder.Services.AddTransient<IMigration, WatchEventMigration>();
+builder.Services.AddTransient<IMigration, ContentMigration>();
 
 builder.Services.AddSingleton<MongoWriter>();
 
@@ -37,11 +47,10 @@ using var host = builder.Build();
 
 var migrations = host.Services.GetServices<IMigration>();
 
-foreach (var migration in migrations)
+foreach (var migration in migrations.TakeLast(1))
 {
     await migration.MigrateAsync();
 }
-
 bool ValidateCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
 {
     var hash = certificate?.GetCertHashString(HashAlgorithmName.SHA256);
