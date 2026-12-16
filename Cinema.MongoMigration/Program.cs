@@ -27,24 +27,20 @@ builder.Services.AddSingleton<IMongoClient>(_ =>
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<IMongoClient>().GetDatabase(config["MongoDB:DatabaseName"]!));
 
+builder.Services.AddTransient<CountryMigration>();
+
 using var host = builder.Build();
-var postgres = host.Services.GetRequiredService<NpgsqlDataSource>();
-var mongo = host.Services.GetRequiredService<IMongoDatabase>();
+var migration = host.Services
+    .GetRequiredService<CountryMigration>();
 
-Console.WriteLine($"Batch size: {config.GetValue<int>("Migration:BatchSize")}");
-
-await using var command = postgres.CreateCommand("SELECT COUNT(*) FROM public.content");
-Console.WriteLine($"Content count: {await command.ExecuteScalarAsync()}");
-
-var ping = await mongo.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1));
-Console.WriteLine($"MongoDB ping: {ping}");
+await migration.MigrateAsync();
 
 bool ValidateCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
 {
     var hash = certificate?.GetCertHashString(HashAlgorithmName.SHA256);
     if (hash is null || !hash.Equals(config["MongoDB:ServerCertificateSha256"], StringComparison.OrdinalIgnoreCase))
         return false;
-        
+
     return errors == SslPolicyErrors.None ||
            (errors == SslPolicyErrors.RemoteCertificateChainErrors &&
             chain?.ChainStatus.Length > 0 &&
