@@ -27,13 +27,20 @@ builder.Services.AddSingleton<IMongoClient>(_ =>
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<IMongoClient>().GetDatabase(config["MongoDB:DatabaseName"]!));
 
-builder.Services.AddTransient<CountryMigration>();
+builder.Services.AddTransient<IMigration,CountryMigration>();
+builder.Services.AddTransient<IMigration,LanguageMigration>();
+builder.Services.AddTransient<IMigration, AgeRatingMigration>();
+
+builder.Services.AddSingleton<MongoWriter>();
 
 using var host = builder.Build();
-var migration = host.Services
-    .GetRequiredService<CountryMigration>();
 
-await migration.MigrateAsync();
+var migrations = host.Services.GetServices<IMigration>();
+
+foreach (var migration in migrations)
+{
+    await migration.MigrateAsync();
+}
 
 bool ValidateCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
 {
